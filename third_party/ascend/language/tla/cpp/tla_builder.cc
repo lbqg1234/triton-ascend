@@ -309,7 +309,9 @@ void lowerTlaSyncAll(ModuleOp module) {
     std::optional<bool> enclosingCube;
     for (Operation *parent = op->getParentOp(); parent;
          parent = parent->getParentOp()) {
-      if (parent->hasAttr("hivm.vector_function"))
+      auto vfMode = parent->getAttrOfType<hivm::VFModeAttr>("hivm.vf_mode");
+      if (parent->hasAttr("hivm.vector_function") ||
+          (vfMode && vfMode.getValue() == hivm::VFMode::SIMT))
         throw std::invalid_argument(
             "sync_all must be outside SIMD/SIMT scopes");
       if (!enclosingCube) {
@@ -1586,6 +1588,11 @@ void init_tla_builder(py::module &&m) {
                  *memorySpace == hivm::AddressSpace::GM
                      ? Attribute{}
                      : hivm::AddressSpaceAttr::get(ctx, *memorySpace));
+           })
+      .def("create_tla_simt_pointer",
+           [](TLABuilder &self, Value source, Type pointerType) -> Value {
+             return self.create<UnrealizedConversionCastOp>(pointerType, source)
+                 .getResult(0);
            })
       .def("create_tla_alloc",
            [](TLABuilder &self, Type type) -> Value {

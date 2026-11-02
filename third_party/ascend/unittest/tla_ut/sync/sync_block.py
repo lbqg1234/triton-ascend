@@ -210,6 +210,18 @@ def test_rejects_global_barrier_in_simd():
         lower_offline(module, ctx)
 
 
+def test_rejects_global_barrier_in_simt():
+
+    @tla.jit
+    def simt_barrier():
+        with tla.scope.simt():
+            tla.sync.sync_all(False)
+
+    module, ctx = compile_offline(simt_barrier, {}, {})
+    with pytest.raises(ValueError, match="outside SIMD/SIMT scopes"):
+        lower_offline(module, ctx)
+
+
 def test_rejects_vector_barrier_on_cube():
     module, ctx = compile_offline(global_barrier, {}, {"MODE_C": False, "CORE": "cube", "SCOPED": False})
     with pytest.raises(ValueError, match="requires a vector core"):
