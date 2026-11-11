@@ -934,6 +934,23 @@ def test_finalize_program_launch_policy_pure_simt_ignores_blacklist(
     assert metadata["ptsm_cap_authorized"] is False
 
 
+@pytest.mark.parametrize("auto_map_enabled", [False, True])
+def test_tla_launch_policy_keeps_explicit_program_grid(compiler_module, monkeypatch, auto_map_enabled):
+    metadata = {
+        "program_grid_transforms": None,
+        "program_grid_mapping_applied": False,
+        "row_coalescing_applied": False,
+        "has_auto_blockify_blacklist_op": False,
+        "mix_mode": "aiv",
+    }
+    monkeypatch.setattr(compiler_module, "_is_auto_map_parallel_blocks_enabled", lambda: auto_map_enabled)
+
+    compiler_module._finalize_program_launch_policy(metadata, SimpleNamespace(enable_tla_mode=True, is_pure_simt=False))
+
+    assert metadata["auto_blockify_enabled"] is False
+    assert metadata["ptsm_cap_authorized"] is False
+
+
 @pytest.mark.parametrize(
     "function_name",
     (
