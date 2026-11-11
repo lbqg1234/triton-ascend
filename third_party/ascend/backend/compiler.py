@@ -251,7 +251,11 @@ def _finalize_program_launch_policy(metadata, opt):
             raise RuntimeError("persistent program-grid transform lacks coverage/ABI verification")
         ptsm_cap_authorized = True
 
-    if opt.is_pure_simt:
+    if getattr(opt, "enable_tla_mode", False):
+        # Affinity programs own their program loops; keep the launcher from
+        # capping the grid when the compiler does not run AutoBlockify.
+        auto_blockify_enabled = False
+    elif opt.is_pure_simt:
         auto_blockify_enabled = _is_auto_map_parallel_blocks_enabled() and not row_coalescing_applied
     else:
         auto_blockify_enabled = (_is_auto_map_parallel_blocks_enabled() and not has_auto_blockify_blacklist_op
