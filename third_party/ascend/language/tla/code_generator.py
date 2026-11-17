@@ -34,14 +34,17 @@ __all__ = ["TLACodeGenerator", "handle_scope_with"]
 class _TLACallerContext:
     """Carry the effective core and VF modes into JIT helper specializations."""
 
-    def __init__(self, core_mode, vf_mode):
+    def __init__(self, core_mode, vf_mode, simt_mode=None):
         self.core_mode = core_mode
         self.vf_mode = vf_mode
+        self.simt_mode = simt_mode
 
     def mangle(self):
         suffix = f"_tla_{self.core_mode}"
         if self.vf_mode is not None:
             suffix += f"_{self.vf_mode}"
+        if self.simt_mode is not None:
+            suffix += f"_{self.simt_mode}"
         return suffix
 
     def initialize_callee(self, function, builder):
@@ -64,14 +67,19 @@ def handle_scope_with(generator, node):
         raise ValueError("task stage requires an enclosing tla.pipeline loop")
 
     attrs = scope_kind.mlir_attrs(generator.builder)
+    simt_mode = None
+    num_warps = None
     if scope_kind.vf_mode == "simt":
         if context_expr.args:
             raise TypeError("tla.scope.simt accepts keyword arguments only")
         kwargs = {}
         for keyword in context_expr.keywords:
-            if keyword.arg not in ("num_warps", "super_block_factor"):
-                raise TypeError("tla.scope.simt only accepts num_warps and super_block_factor")
+            if keyword.arg not in ("mode", "num_warps", "super_block_factor") or keyword.arg in kwargs:
+                raise TypeError("tla.scope.simt only accepts mode, num_warps and super_block_factor")
             kwargs[keyword.arg] = _unwrap_if_constexpr(generator.visit(keyword.value))
+        simt_mode = kwargs.get("mode", "tile")
+        if not isinstance(simt_mode, str) or simt_mode not in ("tile", "thread"):
+            raise ValueError("tla.scope.simt mode must be a compile-time 'tile' or 'thread'")
         super_block_factor = kwargs.get("super_block_factor", 1)
         if (type(super_block_factor) is not int or not 1 <= super_block_factor <= 64
                 or super_block_factor & (super_block_factor - 1)):
@@ -85,10 +93,19 @@ def handle_scope_with(generator, node):
             attrs["num-warps"] = generator.builder.get_int32_attr(num_warps)
         if super_block_factor > 1:
             attrs["super-block-factor"] = generator.builder.get_int32_attr(super_block_factor)
+        # Thread/Tile mode and the effective warp count are also recorded in the
+        # TLA namespace so the affinity adapter can validate Thread scopes and
+        # keep the historical SIMT configuration attributes visible in IR.
+        effective_num_warps = kwargs.get("num_warps",
+                                         1 if super_block_factor > 1 else generator.builder.options.num_warps)
+        attrs["tla.simt_mode"] = generator.builder.get_string_attr(simt_mode)
+        attrs["tla.simt_num_warps"] = generator.builder.get_int32_attr(effective_num_warps)
+    elif task is None and (context_expr.args or context_expr.keywords):
+        raise TypeError("this TLA scope does not accept arguments")
 
     previous_context = generator.caller_context
     previous_tla_context = getattr(generator.builder, "_tla_context", None)
-    generator.caller_context = _TLACallerContext(scope_kind.core_mode, scope_kind.vf_mode)
+    generator.caller_context = _TLACallerContext(scope_kind.core_mode, scope_kind.vf_mode, simt_mode)
     generator.builder._tla_context = generator.caller_context
     try:
         with enter_sub_region(generator):
