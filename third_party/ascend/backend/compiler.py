@@ -1182,6 +1182,8 @@ def linalg_to_bin_enable_npu_compile_910_95(linalg: str, metadata, opt):
                 _compile_option_list += [f"--num-warps={num_warps}"]
             if getattr(opt, "enable_tla_mode", False):
                 _compile_option_list += ["--enable-tla-mode=true"]
+                if _is_a5_target_arch(opt.target_arch) and metadata.get("parallel_mode") == "mix_simd_simt":
+                    _compile_option_list.append(f"--shared-mem-dynamic-size={metadata['shared_mem_dynamic_size']}")
             _compile_option_list += _full_row_copy_compile_options(metadata, npu_compiler_path)
             if "block_batching" in metadata:
                 for option in batching_memory_compile_options(metadata, npu_compiler_path,
