@@ -13,8 +13,12 @@ from utils.tla_test_utils import (compile_offline, lower_offline, get_stages, ch
 
 CONFIGS = [dict(name="plain_" + dtype, dtype=dtype) for dtype in ("fp16", "fp32", "i32")]
 CONFIGS += [
-    dict(name="l2_cache_normal_fv", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NORMAL_FV, hivm_policy="EvictFirst"),
-    dict(name="l2_cache_normal_lv", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NORMAL_LV, hivm_policy="EvictLast"),
+    dict(name="l2_cache_normal_fv", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NORMAL_FV, mode=0),
+    dict(name="l2_cache_normal_lv", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NORMAL_LV, mode=1),
+    dict(name="l2_cache_normal_persistent", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NORMAL_PERSISTENT, mode=2),
+    dict(name="l2_cache_notalloc_keep", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NOTALLOC_KEEP, mode=4),
+    dict(name="l2_cache_notalloc_clean", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NOTALLOC_CLEAN, mode=5),
+    dict(name="l2_cache_notalloc_drop", dtype="fp32", l2_cache_ctrl=tla.L2CachePolicy.NOTALLOC_DROP, mode=6),
 ]
 DTYPES = {"fp16": (tl.float16, torch.float16), "fp32": (tl.float32, torch.float32), "i32": (tl.int32, torch.int32)}
 
@@ -43,9 +47,11 @@ def test_ir(case, output_dir=None):
     assert text.count("hivm.hir.load ") == 1 and text.count("hivm.hir.store ") == 1
     assert "#hivm.tcore_type<VECTOR>" in text
     assert 'hacc.mode = "tla"' in text
-    # Pin existing public members and their meanings independently of enum values.
-    policy = case.get("hivm_policy", "EvictFirst")
-    assert f"eviction_policy = <{policy}>" in text
+    # Default None selects NORMAL_FV (0); the explicit members use the
+    # AscendC cache-mode values directly.
+    mode = case.get("mode", 0)
+    assert f"l2_cache_mode = {mode}" in text
+    assert "eviction_policy" not in text
     print("IR PASS:", case["name"])
 
 
