@@ -14,17 +14,26 @@ from .core import buffer, _row_major_strides
 
 
 class L2CachePolicy(Enum):
-    """L2 eviction hint for GM loads.
+    """L2 cache control for GM loads (MTE2 descriptor cache field).
 
-    - ``NORMAL_FV``: mark the data as likely to be evicted first.
-    - ``NORMAL_LV``: mark the data as likely to be evicted last.
+    - ``NORMAL_FV``: L2 enabled, first-victim (evict first).
+    - ``NORMAL_LV``: L2 enabled, last-victim (evict last / keep).
+    - ``NORMAL_PERSISTENT``: L2 enabled, persistent lines.
+    - ``NOTALLOC_KEEP``: bypass L2, keep existing cache lines.
+    - ``NOTALLOC_CLEAN``: bypass L2, keep existing lines marked clean.
+    - ``NOTALLOC_DROP``: bypass L2, drop existing lines for the address.
 
-    The hint does not change correctness; the backend decides whether a
-    target honors it.
+    The policy does not change correctness; the backend decides whether a
+    target honors it. Values follow the AscendC load cache-mode field; 3 is
+    not a valid policy.
     """
 
-    NORMAL_FV = "EvictFirst"
-    NORMAL_LV = "EvictLast"
+    NORMAL_FV = 0
+    NORMAL_LV = 1
+    NORMAL_PERSISTENT = 2
+    NOTALLOC_KEEP = 4
+    NOTALLOC_CLEAN = 5
+    NOTALLOC_DROP = 6
 
 
 class AtomicKind(Enum):
@@ -199,8 +208,8 @@ def _unit_flag_args(control, group_id):
 class LoadGM2UBParams:
     """Cache configuration for :func:`load_gm_to_ub`.
 
-    :param l2_cache_ctrl: Compile-time L2 cache control: ``NORMAL_FV`` or
-        ``NORMAL_LV``. ``None`` selects ``NORMAL_FV``.
+    :param l2_cache_ctrl: Compile-time L2 cache control, one of the
+        ``tla.L2CachePolicy`` members. ``None`` selects ``NORMAL_FV``.
     :type l2_cache_ctrl: tla.L2CachePolicy or None
     """
     l2_cache_ctrl: L2CachePolicy = None
@@ -432,9 +441,9 @@ def load_gm_to_ub(src, dst, params=None, _semantic=None):
     l2_cache_ctrl = _unwrap_if_constexpr(p.l2_cache_ctrl)
     if l2_cache_ctrl is None:
         l2_cache_ctrl = L2CachePolicy.NORMAL_FV
-    # Keep the public cache control independent of HIVM attribute names.
-    eviction = _enum_attr(l2_cache_ctrl, L2CachePolicy, "eviction_policy", _semantic)
-    _semantic.builder.create_tla_load(src.handle, dst.handle, eviction)
+    if not isinstance(l2_cache_ctrl, L2CachePolicy):
+        raise TypeError("l2_cache_ctrl must be a tla.L2CachePolicy or None")
+    _semantic.builder.create_tla_load(src.handle, dst.handle, l2_cache_ctrl.value)
 
 
 @builtin
