@@ -117,7 +117,7 @@ from .dma import (
 from .view import view, subview, reshape
 from .shape import collapse_shape, expand_shape
 from .scalar import load_scalar, store_scalar, select, abs, maximum, minimum, cast, max_value, cdiv, infinity, clamp
-from .aux_ops import annotate_multi_buffer, assume
+from .aux_ops import annotate_multi_buffer, assume, icache_preload
 
 from . import math
 from .math import compensated_rstd, truncmod, sqrt
@@ -248,6 +248,7 @@ __all__ = [
 
     # aux ops
     "annotate_multi_buffer",
+    "icache_preload",
     "assume",
 
     # vector-function operations
