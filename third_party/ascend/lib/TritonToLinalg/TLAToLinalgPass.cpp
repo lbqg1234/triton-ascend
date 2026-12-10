@@ -21,6 +21,8 @@
  */
 
 #include "ascend/include/TritonToLinalg/TLAToLinalgPass.h"
+#include "ascend/include/Dialect/TritonAscend/IR/TritonAscendDialect.h"
+#include "bishengir/Dialect/HACC/IR/HACC.h"
 
 #include "ascend/include/TritonMemoryAccess/OpFoldResultUtils.h"
 #include "ascend/include/TritonToLinalg/LoadStoreConverter.h"
@@ -196,6 +198,10 @@ public:
     source.getAllArgAttrs(argAttrs);
     for (auto [i, attrs] : llvm::enumerate(argAttrs))
       target.setArgAttrs(i + 2, attrs);
+    target->setAttr("hacc.entry", rewriter.getUnitAttr());
+    target->setAttr("hacc.function_kind",
+                    hacc::HACCFuncTypeAttr::get(rewriter.getContext(),
+                                                hacc::HACCFuncType::DEVICE));
     target->setAttr("global_kernel", rewriter.getStringAttr("local"));
     target->setAttr("mix_mode", rewriter.getStringAttr("aiv"));
     target->setAttr("parallel_mode", rewriter.getStringAttr("simd"));
@@ -403,6 +409,17 @@ public:
   }
 };
 
+class TLAICachePreloadConversion final
+    : public OpRewritePattern<triton::ascend::ICachePreloadOp> {
+public:
+  using OpRewritePattern::OpRewritePattern;
+  LogicalResult matchAndRewrite(triton::ascend::ICachePreloadOp op,
+                                PatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<hivm::ICachePreloadOp>(op, op.getLengthAttr());
+    return success();
+  }
+};
+
 class TLAToLinalgPass final
     : public PassWrapper<TLAToLinalgPass, OperationPass<ModuleOp>> {
 public:
@@ -414,9 +431,10 @@ public:
   }
 
   void getDependentDialects(DialectRegistry &registry) const override {
-    registry
-        .insert<arith::ArithDialect, func::FuncDialect, hivm::HIVMDialect,
-                memref::MemRefDialect, scf::SCFDialect, scope::ScopeDialect>();
+    hacc::func_ext::registerHACCDialectExtension(registry);
+    registry.insert<arith::ArithDialect, func::FuncDialect, hacc::HACCDialect,
+                    hivm::HIVMDialect, memref::MemRefDialect, scf::SCFDialect,
+                    scope::ScopeDialect>();
   }
 
   void runOnOperation() override {
@@ -442,8 +460,8 @@ public:
     patterns.add<TLAKernelEntryConversion>(typeConverter, &getContext());
     patterns.add<TLABufferBridgeConversion, TLABitcastConversion,
                  TLAProgramIdConversion, TLANumProgramsConversion,
-                 TLAReturnConversion, TLAOverflowAssertConversion>(
-        &getContext());
+                 TLAReturnConversion, TLAOverflowAssertConversion,
+                 TLAICachePreloadConversion>(&getContext());
     // Reuse descriptor-based pointer lowering without changing the generic
     // adapter's pipeline or registering TLA-specific patterns in it.
     patterns.add<LoadStoreConverter::AddPtrConverter,
@@ -458,11 +476,11 @@ public:
     // Convert only the operations owned by this pass, not the entire Triton
     // dialect. Other pointer-free operations may be handled by later stages.
     // Explicit SIMT scope bodies are preserved for their own lowering pipeline.
-    target.addIllegalOp<triton::FuncOp, triton::ReturnOp, triton::AddPtrOp,
-                        triton::PtrToIntOp, triton::GetProgramIdOp,
-                        triton::GetNumProgramsOp, triton::AssertOp,
-                        triton::LoadOp, triton::MakeTensorPtrOp,
-                        triton::BitcastOp, triton::ClampFOp>();
+    target.addIllegalOp<
+        triton::ascend::ICachePreloadOp, triton::FuncOp, triton::ReturnOp,
+        triton::AddPtrOp, triton::PtrToIntOp, triton::GetProgramIdOp,
+        triton::GetNumProgramsOp, triton::AssertOp, triton::LoadOp,
+        triton::MakeTensorPtrOp, triton::BitcastOp, triton::ClampFOp>();
     target.addDynamicallyLegalOp<UnrealizedConversionCastOp>(
         [&](UnrealizedConversionCastOp cast) {
           return !cast->hasAttr("tla.gm_view") &&

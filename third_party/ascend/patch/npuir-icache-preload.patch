@@ -1,0 +1,85 @@
+diff --git a/bishengir/include/bishengir/Dialect/HIVM/IR/HIVMOps.td b/bishengir/include/bishengir/Dialect/HIVM/IR/HIVMOps.td
+index cd23fe40f..0fd06f2a9 100644
+--- a/bishengir/include/bishengir/Dialect/HIVM/IR/HIVMOps.td
++++ b/bishengir/include/bishengir/Dialect/HIVM/IR/HIVMOps.td
+@@ -170,6 +170,39 @@ def SetCtrlOp : HIVM_Op<"set_ctrl"> {
+ }
+
+
++def ICachePreloadOp : HIVM_Op<"icache_preload", [
++    CubeVectorCoreTypeTrait, OpPipeInterface,
++    SinglePipeOpTrait, OpPipeTrait<"PIPE::PIPE_S">]> {
++  let summary = "Prefetch instructions starting at the current program counter";
++  let description = [{
++    Explicit instruction-cache prefetch for a device kernel's scalar control
++    domain. `length` is a positive count of 2 KiB units. The range starts at
++    the program counter obtained when this operation is lowered, rather than
++    at a function symbol or a data address. This is a performance hint, not
++    a memory fence or a data-cache operation.
++
++    On Ascend 950, the maximum is 8 units for AIV and 16 for an explicitly
++    resolved AIC function. Mixed placement uses the conservative AIV limit.
++    Unresolved placement accepts up to 16 during classification, but lowering
++    requires resolved AIC placement for lengths greater than 8. Vector functions
++    and vector-function scopes are unsupported.
++    Lowering requires an explicit supported target (dav-c310 or dav-c220).
++
++    This operation deliberately has unknown effects: do not mark it Pure,
++    NoMemoryEffect or speculatable. Removing, combining or moving prefetches
++    can change their program-counter-relative range. No insertion pass or
++    automatic placement is provided.
++
++    Example:
++    ```mlir
++    hivm.hir.icache_preload {length = 1 : i32}
++    ```
++  }];
++  let arguments = (ins I32Attr:$length);
++  let assemblyFormat = "attr-dict";
++  let hasVerifier = 1;
++}
++
+ def DCCIOp : HIVM_Op<"dcci"> {
+   let summary = "hivm dcci op ";
+   let description = [{
+diff --git a/bishengir/lib/Dialect/HIVM/IR/HIVMOps.cpp b/bishengir/lib/Dialect/HIVM/IR/HIVMOps.cpp
+index 732aeb4d6..14bf48513 100644
+--- a/bishengir/lib/Dialect/HIVM/IR/HIVMOps.cpp
++++ b/bishengir/lib/Dialect/HIVM/IR/HIVMOps.cpp
+@@ -53,6 +53,36 @@
+ using namespace mlir;
+ using namespace mlir::hivm;
+
++LogicalResult ICachePreloadOp::verify() {
++  auto func = (*this)->getParentOfType<FunctionOpInterface>();
++  if (!func || !hacc::utils::isDeviceEntry(func))
++    return emitOpError("requires a device kernel entry function");
++
++  // VF scopes have not necessarily been outlined at this point. A kernel's
++  // vf_mode describes its callees, so only inspect that marker below the
++  // enclosing function, not on the kernel itself.
++  if (func->hasAttr(VectorFunctionAttr::name))
++    return emitOpError("is not supported inside a vector function");
++  for (Operation *parent = (*this)->getParentOp(); parent != func;
++       parent = parent->getParentOp()) {
++    if (parent->hasAttr(VectorFunctionAttr::name) ||
++        parent->hasAttr(VFModeAttr::name))
++      return emitOpError("is not supported inside a vector-function scope");
++  }
++
++  // Classification temporarily clears this annotation before re-inferring it.
++  // Defer the conservative AIV limit until lowering when placement is absent.
++  auto core = func->getAttrOfType<TFuncCoreTypeAttr>(TFuncCoreTypeAttr::name);
++  int64_t limit =
++      !core || core.getFuncCoreType() == TFuncCoreType::AIC ? 16 : 8;
++  if (getLength() < 1 || getLength() > limit)
++    return emitOpError("length must be in [1, ")
++           << limit << "] in units of 2 KiB for the enclosing core";
++  return success();
++}
++
++
++
+ //===----------------------------------------------------------------------===//
+ // AddressSpaceAttr
+ //===----------------------------------------------------------------------===//

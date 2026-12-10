@@ -33,7 +33,7 @@ from triton.language.core import (
 
 from triton._C.libtriton import ir
 
-__all__ = ["annotate_multi_buffer", "assume"]
+__all__ = ["annotate_multi_buffer", "assume", "icache_preload"]
 
 
 @builtin
@@ -98,3 +98,30 @@ def annotate_multi_buffer(buf, versions, _semantic=None):
     if buf.space == "gm":
         raise ValueError("TLA automatic buffer rotation requires a core-local buffer")
     compile_hint_impl(buf, "hivm.multi_buffer", v, _semantic.builder)
+
+
+@builtin
+def icache_preload(length, _semantic=None):
+    """Prefetch instructions from the current program counter.
+
+    ``length`` is a compile-time Python integer in units of 2 KiB, with a
+    range of 1..8 on AIV or mixed kernels and 1..16 on resolved AIC kernels.
+    The backend checks the final kernel placement. Only scalar control code
+    is supported; SIMD and SIMT vector functions are rejected, including JIT
+    helpers called from those scopes.
+
+    This is an instruction-cache hint, not a data-cache operation or a memory
+    fence. The start PC is determined during lowering, not by a function or
+    buffer address. Calls remain explicit; no automatic insertion is enabled.
+    Requires a matching NPUIR compiler supporting ``hivm.hir.icache_preload``.
+    Returns None.
+    """
+    length = _unwrap_if_constexpr(length)
+    if type(length) is not int:
+        raise TypeError("icache_preload length must be a compile-time integer")
+    if not 1 <= length <= 16:
+        raise ValueError("icache_preload length must be in [1, 16] units of 2 KiB")
+    context = getattr(_semantic.builder, "_tla_context", None)
+    if context is not None and context.vf_mode is not None:
+        raise ValueError("icache_preload is not supported inside SIMD or SIMT vector functions")
+    _semantic.builder.create_tla_icache_preload(length)

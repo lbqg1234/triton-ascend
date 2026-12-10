@@ -157,3 +157,39 @@ sync_intra[(1, )](A, B, O, N=64, enable_tla_mode=True)
 4. `tla.copy` 只接受 `tla.buffer`，不支持指针或 tensor 直接拷贝。
 5. `tla.device_print` 不能在 `tla.scope` 内使用，且只支持 UB 上的值。
 6. 各接口的具体约束和用例见 {doc}`../python-api/triton.language.extra.tla`。
+
+
+## 8. 显式指令预取
+
+`tla.icache_preload(length)` 在标量控制流中请求预取当前 PC 开始的指令。
+`length` 必须是编译期整数，单位为 2 KiB；AIV/MIX kernel 允许 1–8，最终
+确定为 AIC 的 kernel 允许 1–16。`bool`、浮点数及运行时 Tensor 均不接受。
+接口不返回值，需要配套支持 `hivm.hir.icache_preload` 的 NPUIR 编译器。
+
+```python
+import triton.language.extra.tla as tla
+
+@tla.jit
+def writeback(Out):
+    out = tla.view(Out, (1,))
+    with tla.scope.vector():
+        tla.icache_preload(1)
+        tla.store_scalar(out, 42)
+```
+
+可在标量域中直接调用，也可放在内联的 JIT helper 中。SIMD/SIMT VF 及从这些
+VF 调用的 helper 不支持该接口。预取起点由 lowering 时生成的 `GET.PC` 决定，
+不接受函数地址或数据地址。它是 ICache 提示，不是 DCache/L2 数据预取或内存屏障，
+不会自动插入、合并或外提预取；实际收益需通过同卡性能对照验证。
+
+构建该接口时，当前固定的内嵌 NPUIR 版本需要补入 op 声明和 verifier。
+在 TA 仓库根目录，对干净的内嵌 NPUIR 工作树执行一次：
+
+```bash
+git -C third_party/ascend/AscendNPU-IR apply --check ../patch/npuir-icache-preload.patch
+git -C third_party/ascend/AscendNPU-IR apply ../patch/npuir-icache-preload.patch
+```
+
+补丁为 `third_party/ascend/patch/npuir-icache-preload.patch`，适用于固定版本
+`4dae2d0b0a45fad8206dd27b35a6a1c62b27a9b5`，仅提供 TA 构建所需的 IR 支持，
+不包含后端 lowering。运行编译仍需配套实现了该 op lowering 的独立 NPUIR 编译器。

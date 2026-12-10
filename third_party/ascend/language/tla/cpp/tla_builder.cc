@@ -19,6 +19,7 @@
 // THE SOFTWARE.
 // TLA-specific Ascend IR builder bindings.
 #include "Utils/AscendNPUIROpBuilder.h"
+#include "ascend/include/Dialect/TritonAscend/IR/TritonAscendDialect.h"
 #include "triton/Dialect/Triton/IR/Dialect.h"
 
 #include "pybind11/pybind11.h"
@@ -1885,6 +1886,12 @@ void init_tla_builder(py::module &&m) {
                  .create<hivm::GetSubBlockIdxOp>(self.getBuilder().getI64Type())
                  .getResult();
            })
+      .def("create_tla_icache_preload", [](TLABuilder &self, int32_t length) {
+        self.getBuilder().getContext()->getOrLoadDialect<
+            triton::ascend::TritonAscendDialect>();
+        self.create<triton::ascend::ICachePreloadOp>(
+            self.getBuilder().getI32IntegerAttr(length));
+      })
       .def("create_tla_set_ctrl",
            [](TLABuilder &self, bool enable, int64_t idx) {
              self.create<hivm::SetCtrlOp>(
