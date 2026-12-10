@@ -84,6 +84,7 @@ def setup_unified_builder(main_builder, ascend_builder):
         'create_tla_l12bt',
         'create_tla_l12l0',
         'create_tla_fixpipe',
+        'create_tla_icache_preload',
         'create_tla_set_ctrl',
         'create_tla_dcci',
         'create_tla_set_atomic',

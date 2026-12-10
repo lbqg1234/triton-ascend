@@ -41,6 +41,15 @@ class TT_Ascend_Op<string mnemonic, list<Trait> traits = []> :
 def GlobalMemory : Resource<"::mlir::triton::GlobalMemory">;
 
 
+// Keep the hint in the frontend dialect until JIT helpers have been inlined
+// and the TLA adapter has created the device kernel entry. Unknown effects
+// preserve distinct PC-relative requests through canonicalization and CSE.
+def ICachePreloadOp : TT_Ascend_Op<"icache_preload"> {
+  let summary = "Explicit scalar instruction-cache prefetch request";
+  let arguments = (ins ConfinedAttr<I32Attr, [IntMinValue<1>, IntMaxValue<16>]>:$length);
+  let assemblyFormat = "attr-dict";
+}
+
 //
 // Annotation Op
 //
