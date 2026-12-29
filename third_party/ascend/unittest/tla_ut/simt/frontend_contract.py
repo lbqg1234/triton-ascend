@@ -274,3 +274,21 @@ def task_id_outside_simt(X, VECTOR: tl.constexpr):
 def test_task_id_requires_simt_scope(vector):
     with pytest.raises(Exception, match="tla.simt.task_id must be called inside SIMT VF"):
         _lower(task_id_outside_simt, {"X": "*i32"}, {"VECTOR": vector})
+
+
+@tla.jit
+def tensor_outside_simt(X, Y):
+    offsets = tl.arange(0, 32)
+    with tla.scope.simt():
+        tl.store(Y + offsets, tl.load(X + offsets))
+
+
+def test_tensor_outside_simt_is_rejected(capfd):
+    with pytest.raises(RuntimeError, match="PassManager::run failed"):
+        _lower(tensor_outside_simt, {"X": "*fp32", "Y": "*fp32"})
+    assert "Tensor values must be computed inside TLA SIMT VF" in capfd.readouterr().err
+
+
+def test_tensor_inside_simt_is_allowed():
+    module = _lower(simt_copy, {"X": "*fp32", "Y": "*fp32"}, {"BLOCK": 32})
+    assert module.verify()

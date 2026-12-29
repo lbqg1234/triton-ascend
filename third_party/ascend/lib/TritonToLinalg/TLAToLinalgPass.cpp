@@ -126,6 +126,39 @@ static scope::ScopeOp getTLASimtScope(Operation *op) {
   return {};
 }
 
+// Tensor values are only allowed inside a TLA SIMT VF. Run this check only
+// for TLA kernels that actually contain a SIMT scope; TLA SIMD/Cube kernels
+// and standard Triton compilation are outside this contract.
+static LogicalResult verifyTlaTensorDomain(ModuleOp module) {
+  bool hasSimt = false;
+  module.walk([&](scope::ScopeOp scopeOp) {
+    if (isTLASimtScope(scopeOp))
+      hasSimt = true;
+  });
+  if (!hasSimt)
+    return success();
+
+  WalkResult result = module.walk([&](Operation *op) -> WalkResult {
+    if (getTLASimtScope(op))
+      return WalkResult::advance();
+    // The frontend/inliner can hoist compile-time constant Tensor
+    // materialization out of the VF; constants are not Tensor computations.
+    if (isa<arith::ConstantOp>(op))
+      return WalkResult::advance();
+    auto isTensor = [](Value value) {
+      return isa<TensorType>(value.getType());
+    };
+    if (llvm::any_of(op->getResults(), isTensor) ||
+        llvm::any_of(op->getOperands(), isTensor)) {
+      op->emitError("Tensor values must be computed inside TLA SIMT VF; "
+                    "only compile-time constants may appear outside");
+      return WalkResult::interrupt();
+    }
+    return WalkResult::advance();
+  });
+  return failure(result.wasInterrupted());
+}
+
 // Signature conversion and explicit Buffer access both use pointer bridges.
 // Localize the bridges consumed by a SIMT VF so outlining captures memrefs
 // rather than pointers. Other conversion casts belong to their own lowering.
@@ -609,6 +642,11 @@ public:
     if (source.getFunctionType().getNumResults() != 0 ||
         !source.getBody().hasOneBlock()) {
       source.emitError("TLA adapter requires a single-block void kernel");
+      signalPassFailure();
+      return;
+    }
+
+    if (failed(verifyTlaTensorDomain(module))) {
       signalPassFailure();
       return;
     }
